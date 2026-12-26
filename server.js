@@ -35,6 +35,7 @@ const userSchema = new mongoose.Schema(
     displayName: { type: String, required: true, trim: true },
     passwordHash: { type: String, required: true },
     role: { type: String, default: 'member' },
+    lastNotificationsReadAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -209,6 +210,114 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.get('/api/auth/me', authRequired, (req, res) => {
   res.json({ user: req.user });
+});
+
+// ====== TRANG CÁ NHÂN & THÔNG BÁO ======
+app.get('/api/profile', authRequired, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('-passwordHash').lean();
+    if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+
+    const myQuizzes = await Quiz.find({
+      $or: [{ createdBy: req.user.id }, { creatorName: req.user.displayName }],
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const myDocs = await Document.find({ uploadedBy: req.user.id })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const myAttempts = await Attempt.find({ userId: req.user.id })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean();
+
+    const totalAttempts = myAttempts.length;
+    const avgScore = totalAttempts
+      ? Number((myAttempts.reduce((sum, a) => sum + (Number(a.score) || 0), 0) / totalAttempts).toFixed(2))
+      : 0;
+    const bestScore = totalAttempts
+      ? Math.max(...myAttempts.map((a) => Number(a.score) || 0))
+      : 0;
+    const totalCorrect = myAttempts.reduce((sum, a) => sum + (Number(a.correctCount) || 0), 0);
+
+    res.json({
+      user: {
+        id: user._id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        createdAt: user.createdAt,
+      },
+      stats: {
+        totalQuizzes: myQuizzes.length,
+        totalDocs: myDocs.length,
+        totalAttempts,
+        avgScore,
+        bestScore,
+        totalCorrect,
+      },
+      myQuizzes,
+      myDocs,
+      myAttempts,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/notifications', authRequired, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('lastNotificationsReadAt').lean();
+    const lastRead = user && user.lastNotificationsReadAt ? new Date(user.lastNotificationsReadAt) : new Date(0);
+
+    const myQuizzes = await Quiz.find({
+      $or: [{ createdBy: req.user.id }, { creatorName: req.user.displayName }],
+    })
+      .select('_id title')
+      .lean();
+
+    if (!myQuizzes.length) {
+      return res.json({ notifications: [], unreadCount: 0 });
+    }
+
+    const quizTitleMap = new Map(myQuizzes.map((q) => [String(q._id), q.title]));
+    const quizIds = myQuizzes.map((q) => q._id);
+
+    const comments = await Comment.find({
+      quizId: { $in: quizIds },
+      userId: { $ne: req.user.id },
+    })
+      .sort({ createdAt: -1 })
+      .limit(40)
+      .lean();
+
+    const notifications = comments.map((c) => ({
+      _id: c._id,
+      quizId: c.quizId,
+      quizTitle: quizTitleMap.get(String(c.quizId)) || 'Đề thi',
+      questionIndex: c.questionIndex,
+      displayName: c.displayName,
+      content: c.content,
+      createdAt: c.createdAt,
+      isRead: new Date(c.createdAt) <= lastRead,
+    }));
+
+    const unreadCount = notifications.filter((n) => !n.isRead).length;
+    res.json({ notifications, unreadCount });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/notifications/read', authRequired, async (req, res) => {
+  try {
+    await User.findByIdAndUpdate(req.user.id, { lastNotificationsReadAt: new Date() });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ====== TÀI LIỆU (GRIDFS) ======
