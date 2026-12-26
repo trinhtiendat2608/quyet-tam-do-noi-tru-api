@@ -91,10 +91,22 @@ const attemptSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+const commentSchema = new mongoose.Schema(
+  {
+    quizId: { type: mongoose.Schema.Types.ObjectId, ref: 'Quiz', required: true, index: true },
+    questionIndex: { type: Number, required: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    displayName: { type: String, required: true },
+    content: { type: String, required: true, trim: true },
+  },
+  { timestamps: true }
+);
+
 const User = mongoose.model('User', userSchema);
 const Document = mongoose.model('Document', documentSchema);
 const Quiz = mongoose.model('Quiz', quizSchema);
 const Attempt = mongoose.model('Attempt', attemptSchema);
+const Comment = mongoose.model('Comment', commentSchema);
 
 // ====== MÃ HÓA MẬT KHẨU (SCRYPT) ======
 function hashPassword(password) {
@@ -318,7 +330,7 @@ app.post('/api/quizzes', authRequired, async (req, res) => {
   }
 });
 
-// Cập nhật đề thi (sửa tên, câu hỏi, đáp án đúng, chú thích, xóa bớt câu hỏi)
+// Cập nhật đề thi (chỉ người đăng hoặc admin)
 app.put('/api/quizzes/:id', authRequired, async (req, res) => {
   try {
     const quiz = await Quiz.findById(req.params.id);
@@ -352,7 +364,7 @@ app.put('/api/quizzes/:id', authRequired, async (req, res) => {
   }
 });
 
-// Xóa đề thi
+// Xóa đề thi (chỉ người đăng hoặc admin)
 app.delete('/api/quizzes/:id', authRequired, async (req, res) => {
   try {
     const quiz = await Quiz.findById(req.params.id);
@@ -366,7 +378,69 @@ app.delete('/api/quizzes/:id', authRequired, async (req, res) => {
       return res.status(403).json({ error: 'Chỉ người đăng đề mới có quyền xóa.' });
     }
 
+    await Comment.deleteMany({ quizId: quiz._id });
     await quiz.deleteOne();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ====== GÓP Ý / COMMENT TỪNG CÂU HỎI ======
+app.get('/api/quizzes/:id/comments', async (req, res) => {
+  try {
+    const comments = await Comment.find({ quizId: req.params.id })
+      .sort({ createdAt: 1 })
+      .lean();
+    res.json({ comments });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/quizzes/:id/comments', authRequired, async (req, res) => {
+  try {
+    const { questionIndex, content } = req.body || {};
+    const qIdx = Number(questionIndex);
+    const text = String(content || '').trim();
+    if (!Number.isInteger(qIdx) || qIdx < 0) {
+      return res.status(400).json({ error: 'Số thứ tự câu hỏi không hợp lệ.' });
+    }
+    if (!text) {
+      return res.status(400).json({ error: 'Vui lòng nhập nội dung góp ý.' });
+    }
+    const quiz = await Quiz.findById(req.params.id).lean();
+    if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
+
+    const comment = await Comment.create({
+      quizId: quiz._id,
+      questionIndex: qIdx,
+      userId: req.user.id,
+      displayName: req.user.displayName,
+      content: text,
+    });
+    res.status(201).json({ comment });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/comments/:commentId', authRequired, async (req, res) => {
+  try {
+    const comment = await Comment.findById(req.params.commentId);
+    if (!comment) return res.status(404).json({ error: 'Không tìm thấy góp ý.' });
+
+    const quiz = await Quiz.findById(comment.quizId).lean();
+    const isCommentAuthor = String(comment.userId) === String(req.user.id);
+    const isQuizOwner = quiz && (quiz.createdBy
+      ? String(quiz.createdBy) === String(req.user.id)
+      : quiz.creatorName === req.user.displayName);
+
+    if (!isCommentAuthor && !isQuizOwner && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Bạn không có quyền xóa góp ý này.' });
+    }
+
+    await comment.deleteOne();
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
