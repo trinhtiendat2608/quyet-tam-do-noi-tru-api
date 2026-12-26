@@ -318,6 +318,61 @@ app.post('/api/quizzes', authRequired, async (req, res) => {
   }
 });
 
+// Cập nhật đề thi (sửa tên, câu hỏi, đáp án đúng, chú thích, xóa bớt câu hỏi)
+app.put('/api/quizzes/:id', authRequired, async (req, res) => {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
+
+    const isOwner = quiz.createdBy
+      ? String(quiz.createdBy) === String(req.user.id)
+      : quiz.creatorName === req.user.displayName;
+
+    if (!isOwner && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Chỉ người đăng đề mới có quyền chỉnh sửa.' });
+    }
+
+    const { title, subject, durationMinutes, questions } = req.body || {};
+    if (title) quiz.title = String(title).trim();
+    if (subject) quiz.subject = String(subject).trim();
+    if (durationMinutes) quiz.durationMinutes = Number(durationMinutes) || quiz.durationMinutes;
+    if (Array.isArray(questions) && questions.length > 0) {
+      quiz.questions = questions.map((q) => ({
+        question: String(q.question || '').trim(),
+        options: Array.isArray(q.options) ? q.options.map((o) => String(o || '').trim()) : [],
+        correctIndex: Number.isFinite(Number(q.correctIndex)) ? Number(q.correctIndex) : 0,
+        explanation: String(q.explanation || '').trim(),
+      }));
+    }
+
+    await quiz.save();
+    res.json({ ok: true, quiz });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Xóa đề thi
+app.delete('/api/quizzes/:id', authRequired, async (req, res) => {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
+
+    const isOwner = quiz.createdBy
+      ? String(quiz.createdBy) === String(req.user.id)
+      : quiz.creatorName === req.user.displayName;
+
+    if (!isOwner && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'Chỉ người đăng đề mới có quyền xóa.' });
+    }
+
+    await quiz.deleteOne();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ====== LỊCH SỬ LÀM BÀI & BẢNG XẾP HẠNG ======
 app.post('/api/attempts', authRequired, async (req, res) => {
   try {
