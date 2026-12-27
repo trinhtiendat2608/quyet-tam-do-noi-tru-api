@@ -63,6 +63,8 @@ const questionSchema = new mongoose.Schema(
     explanation: { type: String, default: '' },
      image: { type: String, default: '' },
     explanationImage: { type: String, default: '' },
+    stemGroup: { type: String, default: '' },
+    questionType: { type: String, default: 'mcq' },
 
   },
   { _id: false }
@@ -468,6 +470,11 @@ app.put('/api/quizzes/:id', authRequired, async (req, res) => {
         explanation: String(q.explanation || '').trim(),
              image: String(q.image || ''),
         explanationImage: String(q.explanationImage || ''),
+                stemGroup: String(q.stemGroup || '').trim(),
+        questionType: q.questionType === 'tf' ? 'tf' : 'mcq',
+
+        stemGroup: String(q.stemGroup || '').trim(),
+        questionType: q.questionType === 'tf' ? 'tf' : 'mcq',
 
       }));
     }
