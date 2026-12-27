@@ -617,6 +617,49 @@ app.get('/api/leaderboard', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+// --- ẢNH BÌA WEB (CHỈ ADMIN ĐỔI ĐƯỢC) ---
+const CoverSetting =
+  mongoose.models.Setting ||
+  mongoose.model(
+    'Setting',
+    new mongoose.Schema({
+      key: { type: String, unique: true, required: true },
+      value: { type: String, default: '' },
+      updatedAt: { type: Date, default: Date.now },
+    })
+  );
+
+app.get('/api/settings/cover', async (req, res) => {
+  try {
+    const doc = await CoverSetting.findOne({ key: 'topbarCover' });
+    res.json({ coverUrl: doc ? doc.value : '' });
+  } catch (e) {
+    res.status(500).json({ error: 'Không tải được ảnh bìa.' });
+  }
+});
+
+app.put('/api/settings/cover', express.json({ limit: '5mb' }), async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    if (!rawToken) return res.status(401).json({ error: 'Bạn chưa đăng nhập.' });
+
+    const decoded = jwt.verify(rawToken, JWT_SECRET);
+    const uname = String(decoded.username || '').toLowerCase();
+    const isAdmin = decoded.role === 'admin' || uname === 'trinhtiendat';
+    if (!isAdmin) return res.status(403).json({ error: 'Chỉ quản trị viên mới đổi được ảnh bìa.' });
+
+    const coverUrl = String(req.body.coverUrl || '');
+    await CoverSetting.findOneAndUpdate(
+      { key: 'topbarCover' },
+      { value: coverUrl, updatedAt: new Date() },
+      { upsert: true, new: true }
+    );
+    res.json({ ok: true, coverUrl });
+  } catch (e) {
+    res.status(500).json({ error: 'Không lưu được ảnh bìa.' });
+  }
+});
 
 app.listen(PORT, () => {
   console.log(`Server chạy tại cổng ${PORT}`);
