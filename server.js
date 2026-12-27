@@ -660,6 +660,80 @@ app.put('/api/settings/cover', express.json({ limit: '5mb' }), async (req, res) 
     res.status(500).json({ error: 'Không lưu được ảnh bìa.' });
   }
 });
+// --- LƯU TRỮ THƯ MỤC, ĐẾM NGƯỢC & KẾ HOẠCH ---
+function getTokenUser(req) {
+  const authHeader = req.headers.authorization || '';
+  const rawToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  if (!rawToken) return null;
+  try {
+    return jwt.verify(rawToken, JWT_SECRET);
+  } catch (e) {
+    return null;
+  }
+}
+
+function isUserAdmin(decoded) {
+  if (!decoded) return false;
+  const uname = String(decoded.username || '').toLowerCase();
+  return decoded.role === 'admin' || uname === 'trinhtiendat';
+}
+
+app.get('/api/app-data/:key', async (req, res) => {
+  try {
+    const key = String(req.params.key || '');
+    const allowedPublic = [
+      'folders_quizzes',
+      'folders_docs',
+      'exam_countdown',
+      'shared_plan',
+      'shared_plan_comments',
+    ];
+    if (key.startsWith('private_plan_')) {
+      const decoded = getTokenUser(req);
+      if (!decoded) return res.status(401).json({ error: 'Bạn chưa đăng nhập.' });
+      const uid = String(decoded.userId || decoded.id || decoded._id || '');
+      if (key.replace('private_plan_', '') !== uid) {
+        return res.status(403).json({ error: 'Không có quyền xem kế hoạch riêng này.' });
+      }
+    } else if (!allowedPublic.includes(key)) {
+      return res.status(404).json({ error: 'Không tìm thấy dữ liệu.' });
+    }
+    const doc = await CoverSetting.findOne({ key });
+    res.json({ data: doc && doc.value ? JSON.parse(doc.value) : null });
+  } catch (e) {
+    res.status(500).json({ error: 'Không tải được dữ liệu.' });
+  }
+});
+
+app.put('/api/app-data/:key', express.json({ limit: '5mb' }), async (req, res) => {
+  try {
+    const decoded = getTokenUser(req);
+    if (!decoded) return res.status(401).json({ error: 'Bạn chưa đăng nhập.' });
+    const key = String(req.params.key || '');
+    const isAdmin = isUserAdmin(decoded);
+    const uid = String(decoded.userId || decoded.id || decoded._id || '');
+
+    if (key === 'exam_countdown' || key === 'shared_plan') {
+      if (!isAdmin) return res.status(403).json({ error: 'Chỉ quản trị viên mới có quyền chỉnh sửa.' });
+    } else if (key.startsWith('private_plan_')) {
+      if (key.replace('private_plan_', '') !== uid) {
+        return res.status(403).json({ error: 'Chỉ chủ tài khoản mới sửa được kế hoạch riêng.' });
+      }
+    } else if (!['folders_quizzes', 'folders_docs', 'shared_plan_comments'].includes(key)) {
+      return res.status(404).json({ error: 'Khóa dữ liệu không hợp lệ.' });
+    }
+
+    const payload = JSON.stringify(req.body.data ?? null);
+    await CoverSetting.findOneAndUpdate(
+      { key },
+      { value: payload, updatedAt: new Date() },
+      { upsert: true, new: true }
+    );
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Không lưu được dữ liệu.' });
+  }
+});
 
 app.listen(PORT, () => {
   console.log(`Server chạy tại cổng ${PORT}`);
