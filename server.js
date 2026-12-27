@@ -465,6 +465,8 @@ app.put('/api/quizzes/:id', authRequired, async (req, res) => {
         options: Array.isArray(q.options) ? q.options.map((o) => String(o || '').trim()) : [],
         correctIndex: Number.isFinite(Number(q.correctIndex)) ? Number(q.correctIndex) : 0,
         explanation: String(q.explanation || '').trim(),
+             image: String(q.image || ''),
+
       }));
     }
 
