@@ -62,6 +62,7 @@ const questionSchema = new mongoose.Schema(
     correctIndex: { type: Number, required: true },
     explanation: { type: String, default: '' },
      image: { type: String, default: '' },
+    explanationImage: { type: String, default: '' },
 
   },
   { _id: false }
@@ -466,6 +467,7 @@ app.put('/api/quizzes/:id', authRequired, async (req, res) => {
         correctIndex: Number.isFinite(Number(q.correctIndex)) ? Number(q.correctIndex) : 0,
         explanation: String(q.explanation || '').trim(),
              image: String(q.image || ''),
+        explanationImage: String(q.explanationImage || ''),
 
       }));
     }
