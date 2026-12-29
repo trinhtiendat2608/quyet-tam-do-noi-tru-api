@@ -443,7 +443,74 @@ app.post('/api/quizzes', authRequired, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+app.post("/api/ai/parse-quiz", async (req, res) => {
+  try {
+    const { rawText } = req.body || {};
+    if (!rawText || !String(rawText).trim()) {
+      return res.status(400).json({ message: "Thiếu nội dung đề (rawText)." });
+    }
 
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({ message: "Chưa cấu hình GEMINI_API_KEY trên Render." });
+    }
+
+    const prompt = `Bạn là trợ lý tách đề trắc nghiệm Y khoa. Hãy đọc văn bản đề dưới đây và trích xuất TOÀN BỘ câu hỏi thành một mảng JSON hợp lệ (chỉ trả về JSON thuần, không bọc \`\`\`json hay giải thích thêm).
+
+Quy tắc mỗi phần tử JSON:
+{
+  "stemGroup": "Nội dung tình huống/bệnh án chung nếu câu hỏi thuộc Case/Ca lâm sàng/Tình huống (ví dụ: 'Case 1. Sản phụ 25 tuổi...'). Để chuỗi rỗng '' nếu là câu rời.",
+  "questionType": "tf" nếu là câu Đúng/Sai, hoặc "mcq" nếu là trắc nghiệm thường,
+  "question": "Nội dung câu hỏi (nếu câu Đúng/Sai có câu dẫn chung thì gộp ngắn gọn hoặc đặt ở stemGroup)",
+  "options": ["Phương án A", "Phương án B", ...] (nếu câu Đúng/Sai thì đúng ["Đúng", "Sai"]),
+  "correctIndex": số nguyên 0=A, 1=B, 2=C, 3=D (nếu đề không ghi đáp án thì để 0),
+  "explanation": "Lời giải thích nếu đề có, không có thì để ''"
+}
+
+Lưu ý:
+- Với phần ĐÚNG - SAI có nhiều ý dưới 1 câu dẫn, tách MỖI ý thành 1 phần tử riêng có questionType = "tf" và options = ["Đúng", "Sai"].
+- Với câu Case/Tình huống lâm sàng, gắn nguyên văn đoạn bệnh án vào stemGroup của TẤT CẢ các câu hỏi thuộc Case đó.
+- Không bỏ sót câu hỏi nào.
+
+Văn bản đề:
+${String(rawText).slice(0, 60000)}`;
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json"
+          }
+        })
+      }
+    );
+
+    const data = await response.json();
+    if (!response.ok) {
+      return res.status(response.status).json({
+        message: data?.error?.message || "Lỗi khi gọi Gemini API."
+      });
+    }
+
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
+    const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    const questions = JSON.parse(cleaned);
+
+    if (!Array.isArray(questions)) {
+      return res.status(500).json({ message: "AI trả về sai định dạng mảng." });
+    }
+
+    res.json({ questions });
+  } catch (err) {
+    console.error("AI parse error:", err);
+    res.status(500).json({ message: err.message || "Lỗi tách đề bằng AI." });
+  }
+});
 // Cập nhật đề thi (chỉ người đăng hoặc admin)
 app.put('/api/quizzes/:id', authRequired, async (req, res) => {
   try {
@@ -748,74 +815,7 @@ if (key === 'exam_countdown' || key === 'shared_plan' || key === 'site_bio') {
     res.status(500).json({ error: 'Không lưu được dữ liệu.' });
   }
 });
-app.post("/api/ai/parse-quiz", async (req, res) => {
-  try {
-    const { rawText } = req.body || {};
-    if (!rawText || !String(rawText).trim()) {
-      return res.status(400).json({ message: "Thiếu nội dung đề (rawText)." });
-    }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ message: "Chưa cấu hình GEMINI_API_KEY trên Render." });
-    }
-
-    const prompt = `Bạn là trợ lý tách đề trắc nghiệm Y khoa. Hãy đọc văn bản đề dưới đây và trích xuất TOÀN BỘ câu hỏi thành một mảng JSON hợp lệ (chỉ trả về JSON thuần, không bọc \`\`\`json hay giải thích thêm).
-
-Quy tắc mỗi phần tử JSON:
-{
-  "stemGroup": "Nội dung tình huống/bệnh án chung nếu câu hỏi thuộc Case/Ca lâm sàng/Tình huống (ví dụ: 'Case 1. Sản phụ 25 tuổi...'). Để chuỗi rỗng '' nếu là câu rời.",
-  "questionType": "tf" nếu là câu Đúng/Sai, hoặc "mcq" nếu là trắc nghiệm thường,
-  "question": "Nội dung câu hỏi (nếu câu Đúng/Sai có câu dẫn chung thì gộp ngắn gọn hoặc đặt ở stemGroup)",
-  "options": ["Phương án A", "Phương án B", ...] (nếu câu Đúng/Sai thì đúng ["Đúng", "Sai"]),
-  "correctIndex": số nguyên 0=A, 1=B, 2=C, 3=D (nếu đề không ghi đáp án thì để 0),
-  "explanation": "Lời giải thích nếu đề có, không có thì để ''"
-}
-
-Lưu ý:
-- Với phần ĐÚNG - SAI có nhiều ý dưới 1 câu dẫn, tách MỖI ý thành 1 phần tử riêng có questionType = "tf" và options = ["Đúng", "Sai"].
-- Với câu Case/Tình huống lâm sàng, gắn nguyên văn đoạn bệnh án vào stemGroup của TẤT CẢ các câu hỏi thuộc Case đó.
-- Không bỏ sót câu hỏi nào.
-
-Văn bản đề:
-${String(rawText).slice(0, 60000)}`;
-
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json"
-          }
-        })
-      }
-    );
-
-    const data = await response.json();
-    if (!response.ok) {
-      return res.status(response.status).json({
-        message: data?.error?.message || "Lỗi khi gọi Gemini API."
-      });
-    }
-
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
-    const cleaned = text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-    const questions = JSON.parse(cleaned);
-
-    if (!Array.isArray(questions)) {
-      return res.status(500).json({ message: "AI trả về sai định dạng mảng." });
-    }
-
-    res.json({ questions });
-  } catch (err) {
-    console.error("AI parse error:", err);
-    res.status(500).json({ message: err.message || "Lỗi tách đề bằng AI." });
-  }
-});
 
 app.listen(PORT, () => {
   console.log(`Server chạy tại cổng ${PORT}`);
