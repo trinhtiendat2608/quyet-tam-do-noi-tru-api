@@ -420,7 +420,7 @@ app.get('/api/quizzes/:id', authRequired, async (req, res) => {
   try {
     const me = await User.findById(req.user.id || req.user._id || req.user.userId).lean();
     if (!me) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
-    if (me.role !== 'admin' && me.accessStatus !== 'approved') {
+    if (!isUserAdmin(req.user) && !isUserAdmin(me) && me.accessStatus !== 'approved') {
       return res.status(403).json({ error: 'Tài khoản chưa được quản trị viên cấp quyền sử dụng tài liệu.' });
     }
     const quiz = await Quiz.findById(req.params.id).lean();
@@ -430,14 +430,7 @@ app.get('/api/quizzes/:id', authRequired, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-  try {
-    const quiz = await Quiz.findById(req.params.id).lean();
-    if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
-    res.json({ quiz });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+ 
 
 app.post('/api/quizzes', authRequired, async (req, res) => {
   try {
@@ -527,7 +520,7 @@ ${String(rawText).slice(0, 60000)}`;
   }
 });
 // Cập nhật đề thi (chỉ người đăng hoặc admin)
-app.put('/api/quizzes/:id', authRequired, async (req, res) => {
+app.put('', authRequired, async (req, res) => {
   try {
     const quiz = await Quiz.findById(req.params.id);
     if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
@@ -569,7 +562,7 @@ app.put('/api/quizzes/:id', authRequired, async (req, res) => {
 });
 
 // Xóa đề thi (chỉ người đăng hoặc admin)
-app.delete('/api/quizzes/:id', authRequired, async (req, res) => {
+app.delete('', authRequired, async (req, res) => {
   try {
     const quiz = await Quiz.findById(req.params.id);
     if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
@@ -591,7 +584,7 @@ app.delete('/api/quizzes/:id', authRequired, async (req, res) => {
 });
 
 // ====== GÓP Ý / COMMENT TỪNG CÂU HỎI ======
-app.get('/api/quizzes/:id/comments', async (req, res) => {
+app.get('/comments', async (req, res) => {
   try {
     const comments = await Comment.find({ quizId: req.params.id })
       .sort({ createdAt: 1 })
@@ -841,7 +834,7 @@ app.post('/api/access/request', authRequired, async (req, res) => {
   try {
     const user = await User.findById(getJwtUserId(req));
     if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
-    if (user.role === 'admin' || user.accessStatus === 'approved') {
+if (isUserAdmin(user) || user.accessStatus === 'approved') {
       return res.json({ message: 'Tài khoản đã được cấp quyền.', accessStatus: 'approved' });
     }
     user.accessStatus = 'pending';
@@ -856,8 +849,7 @@ app.post('/api/access/request', authRequired, async (req, res) => {
 // 2. Admin lấy danh sách user đang chờ duyệt
 app.get('/api/admin/access-requests', authRequired, async (req, res) => {
   try {
-    const me = await User.findById(getJwtUserId(req)).lean();
-    if (!me || me.role !== 'admin') {
+   if (!isUserAdmin(req.user)) {
       return res.status(403).json({ error: 'Chỉ quản trị viên mới có quyền.' });
     }
     const users = await User.find({ accessStatus: 'pending' })
@@ -873,8 +865,7 @@ app.get('/api/admin/access-requests', authRequired, async (req, res) => {
 // 3. Admin bấm Đồng ý ('approve') hoặc Từ chối ('reject')
 app.post('/api/admin/access-requests/:targetId', authRequired, async (req, res) => {
   try {
-    const me = await User.findById(getJwtUserId(req)).lean();
-    if (!me || me.role !== 'admin') {
+        if (!isUserAdmin(req.user)) {
       return res.status(403).json({ error: 'Chỉ quản trị viên mới có quyền.' });
     }
     const status = req.body.action === 'approve' ? 'approved' : 'none';
