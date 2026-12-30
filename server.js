@@ -36,6 +36,8 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true },
     role: { type: String, default: 'member' },
     lastNotificationsReadAt: { type: Date, default: null },
+      accessStatus: { type: String, enum: ['none', 'pending', 'approved'], default: 'none' },
+  accessRequestedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -414,7 +416,20 @@ app.get('/api/quizzes', async (req, res) => {
   }
 });
 
-app.get('/api/quizzes/:id', async (req, res) => {
+app.get('/api/quizzes/:id', authRequired, async (req, res) => {
+  try {
+    const me = await User.findById(req.user.id || req.user._id || req.user.userId).lean();
+    if (!me) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+    if (me.role !== 'admin' && me.accessStatus !== 'approved') {
+      return res.status(403).json({ error: 'Tài khoản chưa được quản trị viên cấp quyền sử dụng tài liệu.' });
+    }
+    const quiz = await Quiz.findById(req.params.id).lean();
+    if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
+    res.json({ quiz });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
   try {
     const quiz = await Quiz.findById(req.params.id).lean();
     if (!quiz) return res.status(404).json({ error: 'Không tìm thấy đề thi.' });
@@ -816,6 +831,67 @@ if (key === 'exam_countdown' || key === 'shared_plan' || key === 'site_bio') {
   }
 });
 
+// ====== CẤP QUYỀN SỬ DỤNG TÀI LIỆU ======
+function getJwtUserId(req) {
+  return req.user && (req.user.id || req.user._id || req.user.userId);
+}
+
+// 1. User bấm "Đăng ký để được sử dụng tài liệu"
+app.post('/api/access/request', authRequired, async (req, res) => {
+  try {
+    const user = await User.findById(getJwtUserId(req));
+    if (!user) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+    if (user.role === 'admin' || user.accessStatus === 'approved') {
+      return res.json({ message: 'Tài khoản đã được cấp quyền.', accessStatus: 'approved' });
+    }
+    user.accessStatus = 'pending';
+    user.accessRequestedAt = new Date();
+    await user.save();
+    res.json({ message: 'Đã gửi yêu cầu tới quản trị viên.', accessStatus: 'pending' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 2. Admin lấy danh sách user đang chờ duyệt
+app.get('/api/admin/access-requests', authRequired, async (req, res) => {
+  try {
+    const me = await User.findById(getJwtUserId(req)).lean();
+    if (!me || me.role !== 'admin') {
+      return res.status(403).json({ error: 'Chỉ quản trị viên mới có quyền.' });
+    }
+    const users = await User.find({ accessStatus: 'pending' })
+      .select('username displayName accessStatus accessRequestedAt createdAt')
+      .sort({ accessRequestedAt: -1 })
+      .lean();
+    res.json({ users });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 3. Admin bấm Đồng ý ('approve') hoặc Từ chối ('reject')
+app.post('/api/admin/access-requests/:targetId', authRequired, async (req, res) => {
+  try {
+    const me = await User.findById(getJwtUserId(req)).lean();
+    if (!me || me.role !== 'admin') {
+      return res.status(403).json({ error: 'Chỉ quản trị viên mới có quyền.' });
+    }
+    const status = req.body.action === 'approve' ? 'approved' : 'none';
+    const user = await User.findByIdAndUpdate(
+      req.params.targetId,
+      { accessStatus: status },
+      { new: true }
+    ).select('username displayName accessStatus');
+    if (!user) return res.status(404).json({ error: 'Không tìm thấy người dùng.' });
+    res.json({
+      message: status === 'approved' ? 'Đã cấp quyền truy cập.' : 'Đã từ chối yêu cầu.',
+      user
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 app.listen(PORT, () => {
   console.log(`Server chạy tại cổng ${PORT}`);
