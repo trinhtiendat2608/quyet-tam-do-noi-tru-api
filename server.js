@@ -415,6 +415,30 @@ app.get('/api/quizzes', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+app.delete('/api/quizzes/:id', authRequired, async (req, res) => {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Không tìm thấy bài thi.' });
+
+    const me = await User.findById(req.user.id || req.user._id || req.user.userId).lean();
+    const myId = String((me && me._id) || req.user.id || req.user._id || req.user.userId || '');
+    const isAdmin = isUserAdmin(req.user) || isUserAdmin(me);
+    const isOwner =
+      (quiz.createdBy && String(quiz.createdBy) === myId) ||
+      (quiz.creatorId && String(quiz.creatorId) === myId) ||
+      (quiz.userId && String(quiz.userId) === myId);
+
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({ error: 'Bạn không có quyền xóa bài thi này.' });
+    }
+
+    await Quiz.findByIdAndDelete(req.params.id);
+    res.json({ message: 'Đã xóa bài thi.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.put('/api/quizzes/:id', authRequired, async (req, res) => {
   try {
     const quiz = await Quiz.findById(req.params.id);
