@@ -829,6 +829,7 @@ app.get('/api/app-data/:key', async (req, res) => {
       'shared_plan',
       'shared_plan_comments',
       'site_bio',
+      'site_music',
     ];
     if (key.startsWith('private_plan_')) {
       const decoded = getTokenUser(req);
@@ -855,7 +856,7 @@ app.put('/api/app-data/:key', express.json({ limit: '5mb' }), async (req, res) =
     const isAdmin = isUserAdmin(decoded);
     const uid = String(decoded.userId || decoded.id || decoded._id || '');
 
-if (key === 'exam_countdown' || key === 'shared_plan' || key === 'site_bio') {
+  if (key === 'exam_countdown' || key === 'shared_plan' || key === 'site_bio' || key === 'site_music') {
       if (!isAdmin) return res.status(403).json({ error: 'Chỉ quản trị viên mới có quyền chỉnh sửa.' });
     } else if (key.startsWith('private_plan_')) {
       if (key.replace('private_plan_', '') !== uid) {
